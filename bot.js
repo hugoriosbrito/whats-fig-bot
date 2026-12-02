@@ -1,6 +1,5 @@
 import {
   makeWASocket,
-  useMultiFileAuthState,
   fetchLatestBaileysVersion,
   DisconnectReason,
   downloadMediaMessage,
@@ -16,8 +15,8 @@ import { config } from "./config.js";
 import { checkQuota, checkCooldown, isAdmin, phoneOf, registerUse, removeVip, setVip, vipList } from "./limits.js";
 import { borderNote, imageToSticker, videoToSticker, cutVideo, extractStickerAudio, assertSizeOk, cleanup, prepareDisk } from "./sticker.js";
 import { markSoundSticker, rememberSound } from "./sound.js";
-import { hasDatabase, setupDatabase } from "./db.js";
-import { useMysqlAuthState } from "./auth-store.js";
+import { hasDatabase, setupDatabase, clearAuth } from "./db.js";
+import { useMysqlAuthState, useMemoryAuthState } from "./auth-store.js";
 import { synthesize, ttsEnabled, TtsError } from "./fish.js";
 import { resolveIgMedia } from "./instagram.js";
 import { downloadMedia, resolveXMedia, socialLinkOf, videoLinkPlan } from "./link.js";
@@ -885,9 +884,7 @@ async function start() {
   clearTimeout(reconnectTimer);
   try {
   activeSock?.end(undefined);
-  const auth = hasDatabase()
-    ? await useMysqlAuthState()
-    : await useMultiFileAuthState(config.sessionDir);
+  const auth = hasDatabase() ? await useMysqlAuthState() : useMemoryAuthState();
   const { state, saveCreds } = auth;
   const { version } = await fetchLatestBaileysVersion();
   const sock = makeWASocket({
@@ -932,11 +929,23 @@ async function start() {
     if (connection === "close") {
       const code = lastDisconnect?.error?.output?.statusCode;
       const shouldReconnect = code !== DisconnectReason.loggedOut;
-      log.warn({ code }, shouldReconnect ? "Conexão caiu. Reconectando." : "Sessão deslogada. Apague session/ e pareie de novo.");
-      if (shouldReconnect && sock === activeSock) {
-        reconnectTimer = setTimeout(start, reconnectDelay);
-        reconnectDelay = Math.min(reconnectDelay * 2, 120000);
+      if (shouldReconnect) {
+        log.warn({ code }, "Conexão caiu. Reconectando.");
+        if (sock === activeSock) {
+          reconnectTimer = setTimeout(start, reconnectDelay);
+          reconnectDelay = Math.min(reconnectDelay * 2, 120000);
+        }
+        return;
       }
+      // Celular trocado ou Aparelhos conectados limpo. A sessão velha não
+      // serve mais: sem apagar, o bot nunca abre o QR de novo.
+      if (sock !== activeSock) return;
+      activeSock = undefined;
+      log.warn({ code }, "Sessão deslogada. Apagando a sessão salva; o próximo start mostra o QR.");
+      clearAuth()
+        .then((removed) => log.info({ removed }, "Sessão apagada. Reiniciando para parear."))
+        .catch((error) => log.error({ err: error }, "falha ao apagar a sessão"))
+        .finally(() => setTimeout(start, 3000));
     }
   });
   sock.ev.on("messages.upsert", ({ messages }) => {

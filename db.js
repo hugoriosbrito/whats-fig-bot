@@ -78,14 +78,70 @@ export async function readAuth(id) {
 }
 
 export async function writeAuth(id, data) {
-  await queryWithRetry(
-    "INSERT INTO wa_auth (id, data) VALUES (?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data)",
-    [id, data]
+  return writeAuthBatch([{ key: id, data }]);
+}
+
+// Uma consulta para todas as chaves da conexão, em vez de uma por chave.
+// O IF evita reescrever a linha (e reiniciar o LIMIT do painel) quando o dado
+// é o mesmo.
+export async function writeAuthBatch(rows) {
+  if (!rows.length) return 0;
+  const params = rows.flatMap(({ key, data }) => [key, data]);
+  const [result] = await queryWithRetry(
+    `INSERT INTO wa_auth (id, data) VALUES ${rows.map(() => "(?, ?)").join(", ")}
+     ON DUPLICATE KEY UPDATE data = IF(CAST(data AS BINARY) = CAST(VALUES(data) AS BINARY), data, VALUES(data))`,
+    params
   );
+  return result.affectedRows;
 }
 
 export async function deleteAuth(id) {
-  await queryWithRetry("DELETE FROM wa_auth WHERE id = ?", [id]);
+  return deleteAuthBatch([id]);
+}
+
+export async function deleteAuthBatch(ids) {
+  if (!ids.length) return 0;
+  const [result] = await queryWithRetry(
+    `DELETE FROM wa_auth WHERE id IN (${ids.map(() => "?").join(", ")})`,
+    ids
+  );
+  return result.affectedRows;
+}
+
+const STALE = [
+  // Formato antigo (`device-list-...`, `session-...`) e chaves que só ficavam
+  // na memória. Não têm mais uso: o Baileys busca as chaves novas.
+  "(id LIKE 'device-list-%' OR id LIKE 'sender-key-memory-%' OR id LIKE 'pre-key-%'",
+  " OR id LIKE 'session-%' OR id LIKE 'sender-key-%' OR id LIKE 'identity-key-%'",
+  " OR id LIKE 'app-state-sync-key-%' OR id LIKE 'app-state-sync-version-%'",
+  " OR id LIKE 'lid-mapping-%' OR id LIKE 'tctoken-%'",
+  // Chaves novas com "{}", nada ou o texto "object Object" (o que o bot antigo
+  // gravava quando o valor não era objeto).
+  " OR data IN ('', '{}', 'null', 'object Object'))",
+].join("");
+
+// Apaga o excesso sem precisar de acesso ao SQL: o painel limita a 50 por vez.
+// Devolve quantas linhas saíram.
+export async function deleteAuthStale(max = 5000) {
+  let removed = 0;
+  while (removed < max) {
+    const [result] = await queryWithRetry(`DELETE FROM wa_auth WHERE ${STALE} LIMIT 200`);
+    removed += result.affectedRows;
+    if (result.affectedRows < 200) break;
+  }
+  return removed;
+}
+
+// Apaga a sessão toda, inclusive as chaves atuais. É o que faz o bot pedir o
+// QR de novo: na próxima conexão ele cria outro creds e outro par de chaves.
+export async function clearAuth() {
+  let removed = 0;
+  while (removed < 50000) {
+    const [result] = await queryWithRetry("DELETE FROM wa_auth LIMIT 500");
+    removed += result.affectedRows;
+    if (result.affectedRows < 500) break;
+  }
+  return removed;
 }
 
 function today() {

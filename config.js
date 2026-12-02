@@ -20,8 +20,8 @@ export const config = {
   // Duração máxima da figurinha animada (segundos). Vídeo mais longo é cortado.
   maxVideoSeconds: Number(process.env.MAX_VIDEO_SECONDS || 15),
 
-  // Onde a sessão do WhatsApp é salva (precisa persistir no disco do servidor)
-  sessionDir: process.env.SESSION_DIR || "session",
+  // Quantas linhas vazias/antigas o bot apaga de uma vez do banco ao conectar
+  authCleanLimit: Number(process.env.AUTH_CLEAN_LIMIT || 5000),
 
   // Onde o controle de uso diário é salvo (sobrevive a restart)
   dataDir: process.env.DATA_DIR || "data",

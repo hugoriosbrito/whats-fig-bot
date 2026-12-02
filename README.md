@@ -75,7 +75,14 @@ Como funciona:
 - mensagem sem comando é ignorada
 - espera 0,8 segundo antes de cada resposta
 
-Com `DATABASE_URL` configurada, a cota e a sessão do WhatsApp ficam no MySQL. Assim, um restart não zera o limite nem pede outro QR. Sem essa variável, o bot usa arquivos locais.
+Com `DATABASE_URL` configurada, a cota e a sessão do WhatsApp ficam no MySQL. Assim, um restart não zera o limite nem pede outro QR. Sem essa variável, a sessão fica só na memória do processo: cada start pede o QR de novo.
+
+## Sessão do WhatsApp (tabela `wa_auth`)
+
+- Cada chave do Baileys ocupa uma linha com id curto (`a` para os creds, `s.` para sessões, `l.` para o mapa LID/telefone). A gravação é uma UPSERT, então a mesma chave nunca duplica linha.
+- O que só o bot usa (`sender-key-memory`, `device-list`) fica na memória e não vai para o banco.
+- Ao conectar, o bot apaga sozinho as sobras: chaves no formato antigo, linhas com dado vazio (`{}`, `""`) e o `object Object` que a versão antiga gravava. O teto por conexão é `AUTH_CLEAN_LIMIT` (padrão 5000). Por isso o painel deixou de ser necessária: nada depende de apagar de 50 em 50.
+- Se a sessão for deslogada (celular trocado ou "Aparelhos conectados" limpo do lado do WhatsApp), o bot apaga a sessão salva e reinicia para mostrar o QR de novo, sem mexer no banco à mão.
 
 ## Deploy
 
@@ -85,7 +92,7 @@ O `sillydev.conf` já aponta para Node.js 25 e `index.js`. Se a instalação cai
 2. Abra o console do painel.
 3. Escaneie o QR code com WhatsApp, em Aparelhos conectados.
 
-A pasta `session/` fica no disco do servidor e não entra no Git. Não apague ela, senão é preciso escanear o QR novamente.
+O QR aparece sozinho quando não há sessão salva. Não existe mais pasta `session/` para limpar.
 
 ## Ajustes
 
@@ -97,6 +104,7 @@ Estas variáveis são opcionais e vão no arquivo `.env` na raiz do projeto, uma
 - `MAX_MEDIA_MB` padrão `16`
 - `MAX_VIDEO_SECONDS` padrão `15`
 - `DATABASE_URL` conexão MySQL para sessão e cota diária
+- `AUTH_CLEAN_LIMIT` quantas linhas antigas da sessão o bot apaga por conexão (padrão `5000`)
 - `FISH_API_KEY` chave da Fish Audio (sem ela o `!tts` fica desligado)
 - `FISH_VOICE_ID` id da voz a usar; vazio usa a voz padrão da conta
 - `FISH_MODEL` padrão `s2.1-pro-free` (só troque se tiver crédito na conta)
