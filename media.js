@@ -80,6 +80,30 @@ export async function emojiSticker(first, second) {
     .toBuffer();
 }
 
+// Olha só o cabeçalho do arquivo: sem ler o vídeo inteiro. Sem FFmpeg,
+// devolve true para não barrar o envio.
+export function hasAudio(file) {
+  return new Promise((resolve) => {
+    const child = spawn("ffmpeg", ["-hide_banner", "-i", file], { stdio: ["ignore", "ignore", "pipe"] });
+    let text = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve(true);
+    }, 20_000);
+    child.stderr.on("data", (chunk) => {
+      text = `${text}${chunk}`.slice(-8000);
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      resolve(/Stream #\d+:\d+[^\n]*: Audio:/.test(text));
+    });
+  });
+}
+
 export async function removeFile(file) {
   if (!file) return;
   try {

@@ -8,7 +8,7 @@ import {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import qrcode from "qrcode-terminal";
-import { promises as fs } from "node:fs";
+import { createReadStream, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { config } from "./config.js";
@@ -19,7 +19,7 @@ import { hasDatabase, setupDatabase, clearAuth } from "./db.js";
 import { useMysqlAuthState, useMemoryAuthState } from "./auth-store.js";
 import { synthesize, ttsEnabled, TtsError } from "./fish.js";
 import { resolveIgMedia } from "./instagram.js";
-import { downloadMedia, resolveXMedia, socialLinkOf, videoLinkPlan } from "./link.js";
+import { downloadMedia, downloadSources, resolveXMedia, socialLinkOf, videoLinkPlan } from "./link.js";
 import { prepareVoice, prepareVoiceFromOpus, ttsTextFrom, validateTtsText } from "./voice.js";
 import { HELP, menuCategory, menuHome } from "./menu.js";
 import { buttonContent } from "./buttons.js";
@@ -27,7 +27,7 @@ import { announceBusy, knownPhones, rememberUser, startAnnounce, stopAnnounce } 
 import * as games from "./games.js";
 import * as jokes from "./jokes.js";
 import * as social from "./social.js";
-import { emojiGlyphs, emojiSticker, removeFile, toMp3, toMp4 } from "./media.js";
+import { emojiGlyphs, emojiSticker, hasAudio, removeFile, toMp3, toMp4 } from "./media.js";
 
 const log = pino({ level: process.env.LOG_LEVEL || "info" });
 
@@ -224,6 +224,21 @@ function clipNote(seconds) {
   return Number(seconds) > config.maxVideoSeconds ? ` Uso os primeiros ${config.maxVideoSeconds}s.` : "";
 }
 
+// Transforma a resposta do X ou do Instagram numa lista de itens (foto ou vídeo).
+function itemsOf(media) {
+  if (media.items) return media.items;
+  if (media.kind === "photo") return media.urls.map((url) => ({ kind: "photo", url }));
+  return [{
+    kind: media.kind,
+    url: media.url,
+    alternates: media.alternates,
+    versions: media.versions,
+    seconds: media.seconds,
+    width: media.width,
+    height: media.height,
+  }];
+}
+
 async function handleLinkSticker(sock, msg, mode, link) {
   const chat = msg.key.remoteJid;
   const sender = senderOf(msg);
@@ -249,16 +264,7 @@ async function handleLinkSticker(sock, msg, mode, link) {
     return;
   }
   log.info({ source: link.source || "x", elapsedMs: Date.now() - resolveStarted }, "post aberto");
-  const items = media.items || (media.kind === "photo"
-    ? media.urls.map((url) => ({ kind: "photo", url }))
-    : [{
-      kind: media.kind,
-      url: media.url,
-      alternates: media.alternates,
-      seconds: media.seconds,
-      width: media.width,
-      height: media.height,
-    }]);
+  const items = itemsOf(media);
   const videos = items.filter((item) => item.kind !== "photo");
   const allPhotos = videos.length === 0;
   const room = quota.limit - quota.used;
@@ -330,6 +336,119 @@ async function handleLinkSticker(sock, msg, mode, link) {
   } catch (error) {
     log.error({ err: error }, `falha ao criar figurinha do ${place}`);
     await sendText(sock, chat, `Não consegui converter: ${error.message}`, msg);
+  }
+}
+
+const DOWNLOAD_ITEMS = 10;
+const DOWNLOAD_TRIES = 3;
+
+// Baixa o vídeo na melhor versão que cabe no limite. Se a versão escolhida
+// vier sem som, tenta as próximas e fica com a primeira que tiver áudio.
+async function downloadVideoFile(item) {
+  const maxBytes = config.maxMediaMB * 1024 * 1024;
+  const sources = downloadSources(item, maxBytes).slice(0, DOWNLOAD_TRIES);
+  // GIF do X é mudo por natureza: não vale procurar faixa de som nele.
+  const needsAudio = item.hasAudio !== false && item.kind !== "gif";
+  let muted = null;
+  let failure = null;
+  for (const url of sources) {
+    let file;
+    try {
+      file = await downloadMedia(url);
+    } catch (error) {
+      failure = error;
+      continue;
+    }
+    if (!needsAudio || await hasAudio(file)) {
+      await cleanup(muted);
+      return file;
+    }
+    if (muted) await cleanup(file);
+    else muted = file;
+  }
+  if (muted) return muted;
+  throw failure || new Error("Não consegui baixar esse vídeo.");
+}
+
+function downloadContent(item, file) {
+  if (item.kind === "photo") return { image: { stream: createReadStream(file) } };
+  return {
+    video: { stream: createReadStream(file) },
+    mimetype: "video/mp4",
+    gifPlayback: item.kind === "gif",
+  };
+}
+
+async function handleDownload(sock, msg, link) {
+  const chat = msg.key.remoteJid;
+  const sender = senderOf(msg);
+  const quota = await checkQuota(sender);
+  if (!quota.ok) {
+    await sendText(sock, chat, `Você usou suas *${quota.used}/${quota.limit}* figurinhas de hoje. Volte amanhã.`, msg);
+    return;
+  }
+  const pace = await checkCooldown(sender);
+  if (!pace.ok) {
+    await sendText(sock, chat, `Calma aí. Aguarde *${pace.wait}s* antes da próxima.`, msg);
+    return;
+  }
+
+  const place = link.source === "ig" ? "Instagram" : "X";
+  let media;
+  try {
+    media = link.source === "ig" ? await resolveIgMedia(link) : await resolveXMedia(link);
+  } catch (error) {
+    log.error({ err: error, source: link.source || "x" }, "falha ao abrir o link para baixar");
+    await sendText(sock, chat, error.message, msg);
+    return;
+  }
+  const found = itemsOf(media);
+  const long = found.find((item) => item.kind !== "photo" && Number(item.seconds) > config.downloadMaxSeconds);
+  if (long) {
+    await sendText(
+      sock,
+      chat,
+      `Esse vídeo tem ${Math.round(Number(long.seconds))}s. O *!baixar* aceita até ${config.downloadMaxSeconds}s.`,
+      msg
+    );
+    return;
+  }
+  const items = found.slice(0, DOWNLOAD_ITEMS);
+
+  const { position, run } = enqueue(async () => {
+    await prepareDisk();
+    if (chat.endsWith("@g.us") && !groupCache.has(chat)) {
+      groupCache.set(chat, await sock.groupMetadata(chat));
+    }
+    let sent = 0;
+    try {
+      for (const item of items) {
+        const started = Date.now();
+        const file = item.kind === "photo" ? await downloadMedia(item.url) : await downloadVideoFile(item);
+        try {
+          await sock.sendMessage(chat, downloadContent(item, file), { quoted: msg });
+          sent += 1;
+          log.info({ sender, video: item.kind !== "photo", source: link.source || "x", elapsedMs: Date.now() - started }, "download enviado");
+        } finally {
+          await cleanup(file);
+        }
+      }
+    } finally {
+      // Um download gasta uma figurinha do dia, como os outros comandos de mídia.
+      if (sent) await registerUse(sender);
+    }
+  });
+
+  const waiting = position > 1 ? ` Você está na posição ${position} da fila.` : "";
+  const what = items.length > 1
+    ? `os ${items.length} itens`
+    : (items[0]?.kind === "photo" ? "a foto" : "o vídeo");
+  await sendText(sock, chat, `Baixando ${what} do ${place} (${quota.used + 1}/${quota.limit} hoje).${waiting}`, msg);
+  try {
+    await run;
+  } catch (error) {
+    log.error({ err: error, source: link.source || "x" }, `falha ao baixar do ${place}`);
+    await sendText(sock, chat, `Não consegui baixar: ${error.message}`, msg);
   }
 }
 
@@ -849,7 +968,14 @@ async function handleIncoming(sock, msg) {
       await handleSticker(sock, msg, mode);
     } else if (["tts", "fala", "voz", "audio", "áudio"].includes(cmd)) {
       await handleVoice(sock, msg, ttsTextFrom([rest]));
-    } else if ("123456".includes(cmd) && cmd.length === 1) {
+    } else if (["baixar", "download"].includes(cmd)) {
+      const link = socialLinkOf(rest);
+      if (!link) {
+        await sendText(sock, chat, "Manda *!baixar* com o link de um post ou reel do X ou do Instagram. Eu mando o vídeo como vídeo.", msg);
+        return;
+      }
+      await handleDownload(sock, msg, link);
+    } else if ("1234567".includes(cmd) && cmd.length === 1) {
       const page = menuCategory(cmd, admin);
       await sendText(sock, chat, page.text, msg);
     } else if (["vip", "tirarvip", "vips"].includes(cmd)) {

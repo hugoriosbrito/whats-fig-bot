@@ -90,6 +90,17 @@ Cada número tem ${config.dailyLimit} figurinhas por dia e ${config.cooldownSeco
 
 VIP é uma cota maior, cadastrada pelo admin. O *!resto* mostra o seu limite.`,
   },
+  {
+    id: "7",
+    names: ["baixar", "download"],
+    title: "Baixar",
+    body: `*Baixar*
+
+*!baixar link* — manda o vídeo de um post ou reel do X ou do Instagram, como vídeo, com som. Até ${Math.round(config.downloadMaxSeconds / 60)} minutos.
+Foto sai como foto. Carrossel: até 10 itens.
+
+Gasta uma figurinha do dia, como os outros comandos de mídia.`,
+  },
 ];
 
 export function menuHome(admin) {
@@ -97,7 +108,7 @@ export function menuHome(admin) {
     ? "\n\nAdmin: *!anunciar* manda um texto no privado de quem já usou o bot, em lotes."
     : "";
   return {
-    text: `*FigBot*\n\n*1* Figurinhas\n*2* Mídia\n*3* Jogos\n*4* Relacionamento\n*5* Zoeira\n*6* Conta\n\nManda o número ou *!menu jogos*.${extra}`,
+    text: `*FigBot*\n\n*1* Figurinhas\n*2* Mídia\n*3* Jogos\n*4* Relacionamento\n*5* Zoeira\n*6* Conta\n*7* Baixar\n\nManda o número ou *!menu jogos*.${extra}`,
   };
 }
 
@@ -118,6 +129,7 @@ export const HELP = `Como funciona:
 - Foto com *!fig* vira figurinha. Vídeo também: se passar de ${config.maxVideoSeconds}s, eu corto e uso o começo. O som vai junto.
 - *!fig top* e *!fig bottom* cortam pela ponta.
 - *!tts seu texto* vira uma mensagem de voz.
+- *!baixar link* manda o vídeo original do X ou do Instagram, como vídeo.
 - Cada número tem ${config.dailyLimit} figurinhas por dia.
 - Sem comando, eu fico quieto.`;
 

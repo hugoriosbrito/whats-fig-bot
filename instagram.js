@@ -101,9 +101,14 @@ export function pickIgItems(post) {
       const own = durationOf(slide);
       const fallback = slides.length === 1 ? durationOf(post) : 0;
       const version = versions.find((entry) => entry?.url);
+      const ranked = versions
+        .filter((entry) => entry?.url)
+        .map((entry) => ({ url: entry.url, width: Number(entry.width) || 0 }))
+        .sort((a, b) => b.width - a.width);
       items.push({
         kind: "video",
         ...video,
+        versions: ranked,
         seconds: own || fallback,
         width: dimensionOf(slide, post, "width") || Number(version?.width) || 0,
         height: dimensionOf(slide, post, "height") || Number(version?.height) || 0,

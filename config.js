@@ -20,6 +20,9 @@ export const config = {
   // Duração máxima da figurinha animada (segundos). Vídeo mais longo é cortado.
   maxVideoSeconds: Number(process.env.MAX_VIDEO_SECONDS || 15),
 
+  // Duração máxima do vídeo baixado pelo !baixar (segundos). Passou disso, o bot recusa.
+  downloadMaxSeconds: Number(process.env.DOWNLOAD_MAX_SECONDS || 120),
+
   // Quantas linhas vazias/antigas o bot apaga de uma vez do banco ao conectar
   authCleanLimit: Number(process.env.AUTH_CLEAN_LIMIT || 5000),
 
