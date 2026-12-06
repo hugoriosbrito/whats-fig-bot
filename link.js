@@ -93,11 +93,33 @@ export function pickVideo(tweet) {
   return {
     url: chosen.url,
     alternates,
+    // Todas as versões, da mais pesada para a mais leve. O !baixar escolhe por aqui.
+    versions: [...ranked].reverse().map((entry) => ({ url: entry.url, bitrate: entry.bitrate })),
     seconds: Number(item.duration) || 0,
     kind: item.type,
     width: Number(item.width) || 0,
     height: Number(item.height) || 0,
   };
+}
+
+function qualityOf(entry) {
+  return Number(entry.bitrate) || Number(entry.width) || 0;
+}
+
+// Ordem de tentativa para o !baixar: da melhor qualidade para a mais leve.
+// No X, a taxa de bits e a duração estimam o tamanho, e o que passa do limite sai da lista.
+// Se nada couber, fica a mais leve, e o download recusa se ela ainda for grande.
+export function downloadSources(item, maxBytes) {
+  const versions = item.versions?.length
+    ? item.versions.filter((entry) => entry.url)
+    : [item.url, ...(item.alternates || [])].filter(Boolean).map((url) => ({ url }));
+  const seconds = Number(item.seconds) || 0;
+  const ranked = [...versions].sort((a, b) => qualityOf(b) - qualityOf(a));
+  const fits = ranked.filter((entry) => {
+    if (!entry.bitrate || !seconds) return true;
+    return (entry.bitrate * seconds) / 8 <= maxBytes;
+  });
+  return (fits.length ? fits : ranked.slice(-1)).map((entry) => entry.url);
 }
 
 async function fetchJson(url) {

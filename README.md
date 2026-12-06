@@ -16,6 +16,7 @@ Mande no privado:
 - `!fig stretch` estica a imagem
 - `!fig top` corta pela parte de cima e `!fig bottom` pela de baixo
 - `!emoji` seguido de dois emojis junta os dois numa figurinha
+- `!baixar` com um link de post ou reel do X ou do Instagram manda o vídeo original como vídeo, com som, na melhor versão que cabe no limite de 16 MB. Até 2 minutos. Foto sai como foto; carrossel vai até 10 itens. Gasta uma figurinha do dia
 - `!tomp3` responde um vídeo ou áudio e devolve o som
 - `!tomp4` responde uma figurinha animada ou GIF e devolve o vídeo
 - sem modo, foto e link usam `fit`; vídeo enviado no WhatsApp usa `fill`
@@ -103,6 +104,7 @@ Estas variáveis são opcionais e vão no arquivo `.env` na raiz do projeto, uma
 - `COOLDOWN_SECONDS` padrão `10`
 - `MAX_MEDIA_MB` padrão `16`
 - `MAX_VIDEO_SECONDS` padrão `15`
+- `DOWNLOAD_MAX_SECONDS` duração máxima do `!baixar`, em segundos. Padrão `120`
 - `DATABASE_URL` conexão MySQL para sessão e cota diária
 - `AUTH_CLEAN_LIMIT` quantas linhas antigas da sessão o bot apaga por conexão (padrão `5000`)
 - `FISH_API_KEY` chave da Fish Audio (sem ela o `!tts` fica desligado)
